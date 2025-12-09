@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>酒店总经营日报 (GM View) | NEXUS</title>
+    
+    <!-- 依赖库 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: { bg: '#050505', glass: 'rgba(20, 20, 23, 0.95)', border: 'rgba(255, 255, 255, 0.08)' },
+                        accent: { blue: '#3b82f6', green: '#10b981', red: '#f43f5e', amber: '#f59e0b', purple: '#8b5cf6' }
+                    },
+                    fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body { background-color: #050505; color: #E2E8F0; overflow-x: hidden; }
+        .bg-mesh { position: fixed; inset: 0; background: radial-gradient(circle at 50% 0%, #111827 0%, #050505 60%); z-index: -1; pointer-events: none; }
+        .glass-card { background: var(--dark-glass); backdrop-filter: blur(20px); border: 1px solid var(--dark-border); border-radius: 12px; }
+        
+        /* 表格样式优化 */
+        .summary-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+        .summary-table th { 
+            font-size: 0.75rem; color: #94a3b8; padding: 10px 12px; 
+            border-bottom: 1px solid rgba(255,255,255,0.1); text-align: right; font-weight: 600; 
+            background: rgba(255,255,255,0.02);
+            position: sticky; top: 0; z-index: 10;
+        }
+        .summary-table th:first-child { text-align: left; padding-left: 16px; }
+        .summary-table td { 
+            padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.03); 
+            font-size: 0.85rem; text-align: right; font-family: 'JetBrains Mono', monospace; 
+        }
+        .summary-table td:first-child { text-align: left; padding-left: 16px; color: #e2e8f0; font-family: 'Inter', sans-serif; font-weight: 500; }
+        
+        /* 模态框动画 */
+        .modal-backdrop { background: rgba(0, 0, 0, 0.95); backdrop-filter: blur(10px); transition: opacity 0.3s ease; }
+        .modal-content { animation: modalIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+        @keyframes modalIn { from { transform: scale(0.98) translateY(10px); opacity: 0; } to { transform: scale(1) translateY(0); opacity: 1; } }
+        
+        /* Tabs */
+        .tab-btn { position: relative; }
+        .tab-btn.active::after { content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; background: #3b82f6; }
+        
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        /* 分析报告专用样式 */
+        .analysis-h { color: #60a5fa; font-weight: 700; font-size: 0.95rem; margin-top: 1.5rem; margin-bottom: 0.8rem; border-left: 4px solid #3b82f6; padding-left: 0.8rem; display: flex; align-items: center; gap: 0.5rem; letter-spacing: 0.02em; }
+        .analysis-text { color: #cbd5e1; font-size: 0.9rem; line-height: 1.7; }
+        .tag-red { background: rgba(248, 113, 113, 0.15); color: #f87171; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 0.75rem; border: 1px solid rgba(248, 113, 113, 0.2); }
+        .tag-green { background: rgba(74, 222, 128, 0.15); color: #4ade80; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 0.75rem; border: 1px solid rgba(74, 222, 128, 0.2); }
+        .tag-yellow { background: rgba(250, 204, 21, 0.15); color: #facc15; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 0.75rem; border: 1px solid rgba(250, 204, 21, 0.2); }
+    </style>
+</head>
+<body class="h-screen flex text-sm text-white font-sans overflow-hidden">
+
+    <div class="bg-mesh"></div>
+
+    <!-- 左侧导航 -->
+    <aside class="w-16 lg:w-64 bg-[#0A0A0C] border-r border-white/5 flex flex-col z-20">
+        <div class="h-16 flex items-center justify-center lg:justify-start lg:px-6 border-b border-white/5">
+            <i class="fa-solid fa-hotel text-blue-500 text-xl"></i>
+            <span class="hidden lg:block ml-3 font-bold text-lg">NEXUS <span class="text-blue-500 text-xs align-top">GM</span></span>
+        </div>
+        
+        <div class="flex-1 p-3 space-y-2">
+            <button class="w-full flex items-center p-3 rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                <i class="fa-solid fa-chart-line w-6 text-center"></i>
+                <span class="hidden lg:block ml-2 font-medium">经营日报 Dashboard</span>
+            </button>
+        </div>
+
+        <div class="p-4 border-t border-white/5 bg-gray-900/50 hidden lg:block">
+            <label class="text-[10px] text-gray-500 uppercase font-bold">配置总房量</label>
+            <input type="number" id="total-rooms-input" value="260" class="w-full mt-1 bg-black border border-white/10 rounded px-2 py-1 text-xs font-mono text-blue-400" onchange="recalculateMetrics()">
+        </div>
+    </aside>
+
+    <!-- 主界面 -->
+    <main class="flex-1 flex flex-col h-screen overflow-hidden relative">
+        
+        <!-- 顶部 -->
+        <header class="h-16 border-b border-white/5 flex justify-between items-center px-8 bg-[#050505]/90 backdrop-blur z-20">
+            <div>
+                <h1 class="text-lg font-bold tracking-tight">Daily Revenue Report</h1>
+                <div class="text-[10px] text-gray-500 font-mono flex items-center gap-2">
+                    <span id="report-date">Loading...</span>
+                    <span class="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 font-bold">业主视角</span>
+                </div>
+            </div>
+            
+            <div class="flex items-center gap-3">
+                <input type="file" id="excel-upload-btn" accept=".xlsx, .xls, .csv" class="hidden" onchange="handleFileUpload(event)">
+                <button onclick="document.getElementById('excel-upload-btn').click()" class="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-500 rounded text-xs font-bold text-white shadow-lg shadow-green-500/20 transition-all">
+                    <i class="fa-solid fa-file-excel"></i> 上传 Excel (更精准)
+                </button>
+
+                <button onclick="openPasteModal()" class="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-xs font-bold text-white shadow-lg shadow-blue-500/20 transition-all">
+                    <i class="fa-solid fa-clipboard"></i> 粘贴数据
+                </button>
+            </div>
+        </header>
+
+        <!-- 内容区 -->
+        <div class="flex-1 overflow-y-auto p-8 custom-scrollbar">
+            <div class="max-w-[1600px] mx-auto space-y-6">
+
+                <!-- 1. KPI 卡片 -->
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <!-- Total Revenue -->
+                    <div class="glass-card p-6 relative group hover:border-blue-500/30 transition-colors">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <div class="text-gray-400 text-xs font-bold uppercase tracking-wider mb-1">Total Revenue</div>
+                                <div class="text-white text-lg font-bold">总营收</div>
+                            </div>
+                            <button onclick="showTrendModal('Revenue')" class="text-gray-500 hover:text-white transition-colors"><i class="fa-solid fa-chart-line"></i></button>
+                        </div>
+                        <div class="mt-4 text-3xl font-bold text-white font-mono tracking-tight" id="kpi-total">¥--</div>
+                        <div class="mt-2 flex items-center gap-2 text-xs">
+                            <span class="text-gray-500">预算: <span id="kpi-total-bud" class="font-mono text-gray-300">--</span></span>
+                            <span id="kpi-total-perf" class="font-bold">--</span>
+                        </div>
+                    </div>
+
+                    <!-- OCC -->
+                    <div class="glass-card p-6 relative group hover:border-blue-500/30 transition-colors">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <div class="text-gray-400 text-xs font-bold uppercase tracking-wider mb-1">Occupancy</div>
+                                <div class="text-white text-lg font-bold">出租率</div>
+                            </div>
+                            <button onclick="showTrendModal('OCC')" class="text-gray-500 hover:text-white transition-colors"><i class="fa-solid fa-chart-line"></i></button>
+                        </div>
+                        <div class="mt-4 text-3xl font-bold text-white font-mono tracking-tight" id="kpi-occ">--%</div>
+                        <div class="mt-2 text-xs text-gray-500">已售间夜: <span id="kpi-sold" class="text-white font-mono">--</span></div>
+                    </div>
+
+                    <!-- ADR -->
+                    <div class="glass-card p-6 relative group hover:border-blue-500/30 transition-colors">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <div class="text-gray-400 text-xs font-bold uppercase tracking-wider mb-1">ADR</div>
+                                <div class="text-white text-lg font-bold">平均房价</div>
+                            </div>
+                            <button onclick="showTrendModal('ADR')" class="text-gray-500 hover:text-white transition-colors"><i class="fa-solid fa-chart-line"></i></button>
+                        </div>
+                        <div class="mt-4 text-3xl font-bold text-white font-mono tracking-tight" id="kpi-adr">¥--</div>
+                        <div class="mt-2 text-xs text-gray-500">年累计 (YTD): <span id="kpi-adr-ytd" class="font-mono text-white">--</span></div>
+                    </div>
+
+                    <!-- RevPAR -->
+                    <div class="glass-card p-6 relative group hover:border-blue-500/30 transition-colors">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <div class="text-gray-400 text-xs font-bold uppercase tracking-wider mb-1">RevPAR</div>
+                                <div class="text-white text-lg font-bold">每间可供房收入</div>
+                            </div>
+                            <button onclick="showTrendModal('RevPAR')" class="text-gray-500 hover:text-white transition-colors"><i class="fa-solid fa-chart-line"></i></button>
+                        </div>
+                        <div class="mt-4 text-3xl font-bold text-accent-amber font-mono tracking-tight" id="kpi-revpar">¥--</div>
+                        <div class="mt-2 text-xs text-gray-500">年累计 (YTD): <span id="kpi-revpar-ytd" class="font-mono text-white">--</span></div>
+                    </div>
+                </div>
+
+                <!-- 2. 主体区 -->
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 h-[750px]">
+                    <!-- 左侧：汇总表 (2/3) -->
+                    <div class="lg:col-span-8 glass-card flex flex-col">
+                        <div class="px-6 py-4 border-b border-white/5 flex justify-between items-center bg-white/[0.02]">
+                            <h3 class="font-bold text-white flex items-center gap-2">
+                                <i class="fa-solid fa-list-check text-blue-500"></i> 部门概览
+                            </h3>
+                            <button onclick="openDeepDive()" class="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-lg shadow-blue-500/20 transition-all flex items-center gap-2">
+                                <i class="fa-solid fa-expand"></i> 全屏分析
+                            </button>
+                        </div>
+                        <div class="flex-1 overflow-x-auto p-4">
+                            <table class="w-full summary-table">
+                                <thead><tr><th>部门 Department</th><th>Actual 实际</th><th>Budget 预算</th><th>Variance 差异</th></tr></thead>
+                                <tbody id="summary-table-body"></tbody>
+                            </table>
+                        </div>
+                        <!-- 主图表 -->
+                        <div class="h-[350px] border-t border-white/5 p-4">
+                             <div id="comboChart" class="w-full h-full"></div>
+                        </div>
+                    </div>
+
+                    <!-- 右侧：数据分析 (1/3) -->
+                    <div class="lg:col-span-4 glass-card p-6 flex flex-col bg-gradient-to-b from-[#0F1115] to-transparent border border-blue-500/20 shadow-[0_0_50px_-12px_rgba(59,130,246,0.1)]">
+                        <div class="flex justify-between items-center mb-4 pb-4 border-b border-white/5">
+                            <div class="flex items-center gap-2">
+                                <div class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></div>
+                                <span class="text-sm font-bold text-blue-400 uppercase tracking-wide">数据分析 (Data Analysis)</span>
+                            </div>
+                            <button onclick="callN8NAnalysis()" class="text-xs bg-purple-600/20 hover:bg-purple-600/40 text-purple-400 px-3 py-1 rounded-full border border-purple-500/30 transition-all flex items-center gap-1">
+                                <i class="fa-solid fa-sparkles"></i> 重新生成 (N8N)
+                            </button>
+                        </div>
+                        <div id="ai-analysis-content" class="space-y-4 text-sm leading-loose custom-scrollbar overflow-y-auto flex-1 pr-1">
+                            <!-- Content generated by JS -->
+                            <div class="flex flex-col justify-center items-center h-full text-gray-500 italic gap-3">
+                                <i class="fa-solid fa-chart-pie text-3xl mb-2 opacity-50"></i>
+                                <p>数据加载后自动生成基础简报...</p>
+                                <p class="text-xs">点击右上角调用 N8N 进行深度分析</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- 粘贴数据模态框 -->
+        <div id="paste-modal" class="fixed inset-0 z-50 hidden modal-backdrop flex items-center justify-center p-4">
+            <div class="bg-[#0A0A0C] border border-white/10 w-full max-w-3xl rounded-2xl p-6 shadow-2xl modal-content flex flex-col h-[600px]">
+                <div class="flex justify-between items-center mb-4">
+                    <div>
+                        <h3 class="text-lg font-bold text-white"><i class="fa-solid fa-paste text-blue-500 mr-2"></i>粘贴 Excel 数据</h3>
+                        <p class="text-xs text-gray-500 mt-1">请直接从 Excel 中全选 (Ctrl+A) 并复制，然后在下方粘贴。</p>
+                    </div>
+                    <button onclick="closeModal('paste-modal')" class="text-gray-400 hover:text-white"><i class="fa-solid fa-times"></i></button>
+                </div>
+                
+                <div class="flex-1 bg-[#000] border border-white/10 rounded-lg p-2 overflow-hidden mb-4">
+                    <textarea id="excel-paste-input" class="w-full h-full bg-transparent text-xs font-mono text-gray-300 p-4 focus:outline-none resize-none" placeholder="在此处粘贴..."></textarea>
+                </div>
+
+                <div class="flex justify-end gap-3">
+                    <button onclick="closeModal('paste-modal')" class="px-4 py-2 rounded text-gray-400 hover:text-white hover:bg-white/5 transition-colors text-xs font-bold">取消</button>
+                    <button onclick="handlePasteAnalysis()" class="px-6 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-sm shadow-lg shadow-blue-600/20 transition-all flex items-center gap-2">
+                        <i class="fa-solid fa-bolt"></i> 立即分析
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 趋势图模态框 -->
+        <div id="trend-modal" class="fixed inset-0 z-50 hidden modal-backdrop flex items-center justify-center p-4">
+            <div class="bg-[#0A0A0C] border border-white/10 w-full max-w-2xl rounded-2xl p-6 shadow-2xl modal-content">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-lg font-bold text-white" id="trend-title">-- 趋势</h3>
+                    <button onclick="closeModal('trend-modal')" class="text-gray-400 hover:text-white"><i class="fa-solid fa-times"></i></button>
+                </div>
+                <div id="trendChart" class="w-full h-[300px]"></div>
+                <p class="text-xs text-gray-500 mt-2 text-center">* 展示近7天趋势 (模拟数据，因为Excel仅包含单日数据)</p>
+            </div>
+        </div>
+
+        <!-- 深度分析模态框 (全屏版) -->
+        <div id="deep-dive-modal" class="fixed inset-0 z-50 hidden modal-backdrop flex flex-col bg-[#050505]">
+            <!-- Header -->
+            <div class="h-16 px-8 border-b border-white/10 flex justify-between items-center bg-[#0A0A0C]">
+                <div class="flex items-center gap-4">
+                    <button onclick="closeModal('deep-dive-modal')" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-colors">
+                        <i class="fa-solid fa-arrow-left"></i>
+                    </button>
+                    <h3 class="font-bold text-xl text-white flex items-center gap-2">
+                        <i class="fa-solid fa-layer-group text-blue-500"></i> 深度运营分析
+                    </h3>
+                </div>
+                
+                <div class="flex gap-1 bg-white/5 p-1 rounded-lg">
+                    <button onclick="switchTab('room')" class="tab-btn px-6 py-2 rounded-md text-sm font-bold text-gray-400 hover:text-white transition-colors active-tab-bg" id="tab-btn-room">客房部 (Room)</button>
+                    <button onclick="switchTab('fb')" class="tab-btn px-6 py-2 rounded-md text-sm font-bold text-gray-400 hover:text-white transition-colors" id="tab-btn-fb">餐饮部 (F&B)</button>
+                    <button onclick="switchTab('other')" class="tab-btn px-6 py-2 rounded-md text-sm font-bold text-gray-400 hover:text-white transition-colors" id="tab-btn-other">其他 (Other)</button>
+                </div>
+                
+                <div class="w-8"></div> 
+            </div>
+
+            <!-- Content Area -->
+            <div class="flex-1 overflow-hidden flex flex-col lg:flex-row">
+                <!-- Left: Chart & Summary -->
+                <div class="flex-1 p-8 overflow-y-auto custom-scrollbar border-r border-white/5">
+                    <div class="max-w-5xl mx-auto space-y-8">
+                        <div class="glass-card p-6">
+                            <h4 class="text-sm font-bold text-gray-400 uppercase mb-6 flex items-center gap-2">
+                                <i class="fa-solid fa-chart-simple"></i> 营收贡献排行 (Revenue Ranking)
+                            </h4>
+                            <div id="deepDiveChart" class="w-full h-[400px]"></div>
+                        </div>
+
+                        <div class="glass-card p-0 overflow-hidden">
+                            <div class="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+                                <h4 class="text-sm font-bold text-gray-400 uppercase flex items-center gap-2">
+                                    <i class="fa-solid fa-table"></i> 详细数据 (Detail Data)
+                                </h4>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full summary-table" id="deep-table">
+                                    <thead class="bg-white/5" id="deep-table-head"></thead>
+                                    <tbody id="deep-table-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        // === Configuration ===
+        const CONFIG = { 
+            N8N_API_URL: "https://n8n.nexus-hotel-analyst.com/webhook/daily-report-analysis" // 替换为您的真实N8N webhook地址
+        };
+        
+        // === Data State ===
+        let currentData = { date: "--", rows: [] };
+        let chartInstances = {};
+        // Cache for AI analysis to prevent re-fetching on resize
+        let cachedAnalysis = "";
+
+        // === Excel/Paste Handlers ===
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 });
+                currentData = parseExcelRows(rows);
+                processAndRender(currentData);
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function openPasteModal() {
+            document.getElementById('paste-modal').classList.remove('hidden');
+            document.getElementById('excel-paste-input').value = '';
+            document.getElementById('excel-paste-input').focus();
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+        }
+
+        function handlePasteAnalysis() {
+            const rawText = document.getElementById('excel-paste-input').value;
+            if (!rawText.trim()) return alert("请先粘贴 Excel 内容");
+            const rows = rawText.split('\n').map(row => row.split('\t'));
+            currentData = parseExcelRows(rows);
+            processAndRender(currentData);
+            closeModal('paste-modal');
+        }
+
+        // === Parsing Logic (VLOOKUP Mode) ===
+        function parseExcelRows(rows) {
+            let data = { 
+                date: "Unknown", 
+                rows: [], 
+                roomsSold: 0, 
+                adrYtd: 0, revparYtd: 0, occYtd: 0,
+                totals: { room: null, fb: null, hotel: null }
+            };
+
+            const cleanFloat = (val) => {
+                if (!val) return 0;
+                if (typeof val === 'string') return parseFloat(val.replace(/[¥,]/g, '')) || 0;
+                return parseFloat(val) || 0;
+            };
+
+            // Pass 1: Totals & Dates
+            rows.forEach(row => {
+                if (!row[0]) return;
+                let name = String(row[0]).trim();
+                
+                if (name.includes("Date") || name.includes("日期：")) {
+                    const match = row.join(' ').match(/(\d{1,2})\/(\w+)\/(\d{4})/);
+                    if (match) data.date = `${match[3]}-${match[2]}-${match[1]}`;
+                }
+                
+                if (name.includes("Total Hotel Revenue") || name.includes("酒店收入合计")) 
+                    data.totals.hotel = { act: cleanFloat(row[6]), bud: cleanFloat(row[7]) };
+                if (name.includes("Total room Revenue") || (name.includes("总房收入") && !name.includes("Net"))) 
+                    data.totals.room = { act: cleanFloat(row[6]), bud: cleanFloat(row[7]) };
+                if (name.includes("F&B Total") || name.includes("餐饮收入合计")) 
+                    data.totals.fb = { act: cleanFloat(row[6]), bud: cleanFloat(row[7]) };
+                
+                if (name.includes("Paid Average Room Rate") || name.includes("平均房价")) data.adrYtd = cleanFloat(row[12]);
+                if (name.includes("Rev Par") || name.includes("可出租平均房价")) data.revparYtd = cleanFloat(row[12]);
+                if (name.includes("Paid Occupancy") || name.includes("客房住房率")) data.occYtd = cleanFloat(row[12]);
+            });
+
+            // Pass 2: Details
+            rows.forEach(row => {
+                if (!row[0]) return;
+                let name = String(row[0]).trim();
+                
+                if (name.includes("Daily Revenue Report") || name.includes("Day 星期") || name === "Rooms" || 
+                    name.includes("Food & Beverage") || name.includes("Total") || name.includes("Sub - Total") || 
+                    name.includes("ROOM STATISTICS") || name.includes("Other Operating Revenue")) return;
+
+                let type = 'Other';
+                let isRoom = false;
+
+                if (name.includes("Rate") || name.includes("Consortia") || name.includes("Negotiated") || name.includes("Tour") || 
+                    name.includes("Marketing") || name.includes("Discounts") || name.includes("Permanent") || name.includes("Surcharge")) {
+                    type = 'Room';
+                    isRoom = true;
+                } else if (name.includes("Wai King") || name.includes("Peacock") || name.includes("Brasserie") || name.includes("Long Bar") || 
+                           name.includes("Salon") || name.includes("Room Service") || name.includes("Mini Bar")) {
+                    type = 'F&B';
+                } else if (name.includes("Banquet") || name.includes("Rental")) {
+                    type = 'Banquet';
+                } else if (name.includes("Laundry") || name.includes("Parking") || name.includes("SPA") || name.includes("Sundry")) {
+                    type = 'Other';
+                } else {
+                    if (cleanFloat(row[6]) === 0) return;
+                }
+
+                let act = cleanFloat(row[6]);
+                let bud = cleanFloat(row[7]);
+                let ytdAct = cleanFloat(row[12]);
+                let ytdBud = cleanFloat(row[13]);
+                let rooms = (isRoom && !name.includes("Surcharge")) ? cleanFloat(row[2]) : 0;
+
+                if (act !== 0 || bud !== 0 || rooms !== 0 || ytdAct !== 0) {
+                    if (isRoom) data.roomsSold += rooms;
+                    data.rows.push({ name, type, actual: act, budget: bud, rooms, ytdAct, ytdBud });
+                }
+            });
+
+            if (data.date === "Unknown") data.date = new Date().toLocaleDateString();
+            return data;
+        }
+
+        // === Processing & Rendering ===
+        function processAndRender(data) {
+            document.getElementById('report-date').innerText = data.date;
+            
+            let room = { act: 0, bud: 0, discRooms: 0, highRateRooms: 0, consortiaRooms: 0 };
+            let fb = { act: 0, bud: 0, banquetAct: 0 };
+            let other = { act: 0, bud: 0 };
+            let problemOutlets = [], ytdGapOutlets = [];
+
+            // Override with explicit totals
+            if (data.totals.room) { room.act = data.totals.room.act; room.bud = data.totals.room.bud; }
+            if (data.totals.fb) { fb.act = data.totals.fb.act; fb.bud = data.totals.fb.bud; }
+
+            data.rows.forEach(r => {
+                if (r.type === 'Room') {
+                    if (!data.totals.room) { room.act += r.actual; room.bud += r.budget; }
+                    if (r.name.includes("Discounts")) room.discRooms += r.rooms;
+                    if (r.name.includes("Consortia")) room.consortiaRooms += r.rooms;
+                    if (r.name.includes("Rate") || r.name.includes("Consortia") || r.name.includes("Marketing")) room.highRateRooms += r.rooms;
+                } else if (r.type === 'F&B' || r.type === 'Banquet') {
+                    if (!data.totals.fb) { fb.act += r.actual; fb.bud += r.budget; }
+                    if (r.type === 'Banquet') fb.banquetAct += r.actual;
+                    
+                    let comp = r.budget > 0 ? r.actual/r.budget : 1;
+                    if (r.type === 'F&B' && comp < 0.8 && r.budget > 1000) problemOutlets.push({name: r.name, act: r.actual, bud: r.budget, comp: comp});
+                    if ((r.ytdAct - r.ytdBud) < -500000) ytdGapOutlets.push({name: r.name, gap: r.ytdAct - r.ytdBud});
+                } else if (r.type === 'Other') {
+                    other.act += r.actual;
+                    other.bud += r.budget;
+                }
+            });
+
+            let grand = { act: 0, bud: 0 };
+            if (data.totals.hotel) {
+                grand.act = data.totals.hotel.act;
+                grand.bud = data.totals.hotel.bud;
+                if (data.totals.room && data.totals.fb) {
+                    other.act = grand.act - room.act - fb.act;
+                    other.bud = grand.bud - room.bud - fb.bud;
+                }
+            } else {
+                grand.act = room.act + fb.act + other.act;
+                grand.bud = room.bud + fb.bud + other.bud;
+            }
+
+            // Consolidate data for N8N payload
+            data.processed = {
+                grand, room, fb, other, 
+                problemOutlets, ytdGapOutlets, 
+                date: data.date, 
+                roomsSold: data.roomsSold
+            };
+
+            renderKpiCards(grand, room, data.roomsSold, 260, data.adrYtd, data.revparYtd);
+            renderSummaryTable(room, fb, other, grand);
+            renderMainChart('comboChart', room, fb, other);
+            
+            // Show local analysis immediately, N8N call is manual
+            generateOwnerAnalysis(data.date, grand, room, fb, other, 260, data.roomsSold, problemOutlets, ytdGapOutlets);
+        }
+
+        // === N8N Integration ===
+        async function callN8NAnalysis() {
+            if (!currentData.processed) {
+                alert("请先上传数据");
+                return;
+            }
+
+            const container = document.getElementById('ai-analysis-content');
+            container.innerHTML = `
+                <div class="flex flex-col items-center justify-center h-full animate-pulse text-blue-400 gap-3">
+                    <i class="fa-solid fa-circle-notch fa-spin text-3xl"></i>
+                    <p>正在调用 N8N 生成深度分析...</p>
+                </div>
+            `;
+
+            try {
+                // IMPORTANT: Replace this URL with your actual N8N Webhook URL
+                // If in testing without N8N, we simulate a delay.
+                
+                // Actual Code to enable once URL is set:
+                /*
+                const response = await fetch(CONFIG.N8N_API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(currentData.processed)
+                });
+                const result = await response.text(); // Assuming N8N returns HTML
+                container.innerHTML = result;
+                cachedAnalysis = result;
+                */
+
+                // Simulation for now (remove this block when real URL is ready)
+                setTimeout(() => {
+                    generateOwnerAnalysis(
+                        currentData.date, currentData.processed.grand, currentData.processed.room, 
+                        currentData.processed.fb, currentData.processed.other, 260, 
+                        currentData.roomsSold, currentData.processed.problemOutlets, 
+                        currentData.processed.ytdGapOutlets
+                    );
+                    const currentHTML = container.innerHTML;
+                    container.innerHTML = `<div class="p-2 bg-green-500/10 border border-green-500/20 text-green-400 text-xs rounded mb-2 text-center">N8N 模拟调用完成 (请配置真实 URL)</div>` + currentHTML;
+                }, 1500);
+
+            } catch (error) {
+                console.error("N8N Error:", error);
+                container.innerHTML = `<div class="text-red-400 p-4 border border-red-500/20 bg-red-500/10 rounded">调用失败，请检查网络或 N8N 配置。<br><br><button onclick="generateOwnerAnalysis(...)" class="underline">恢复本地分析</button></div>`;
+            }
+        }
+
+        // === UI Rendering Helpers ===
+        function renderSummaryTable(room, fb, other, grand) {
+            const tbody = document.getElementById('summary-table-body');
+            tbody.innerHTML = '';
+            const row = (n, a, b) => {
+                let vPct = b ? ((a-b)/b*100) : 0;
+                let icon = vPct >= 0 ? '🟢' : '🔴';
+                return `<tr class="hover:bg-white/5 border-b border-white/5">
+                    <td>${n}</td><td class="text-white">¥${Math.floor(a).toLocaleString()}</td>
+                    <td class="text-gray-500">¥${Math.floor(b).toLocaleString()}</td>
+                    <td class="${vPct>=0?'text-green-400':'text-red-400'} font-bold">${icon} ${vPct.toFixed(1)}%</td>
+                </tr>`;
+            };
+            tbody.innerHTML += row('客房', room.act, room.bud);
+            tbody.innerHTML += row('餐饮', fb.act, fb.bud);
+            tbody.innerHTML += row('其他', other.act, other.bud);
+            tbody.innerHTML += row('总计', grand.act, grand.bud);
+        }
+
+        function renderKpiCards(grand, room, sold, total, adrYtd, revparYtd) {
+            const fmt = n => '¥' + Math.floor(n).toLocaleString();
+            document.getElementById('kpi-total').innerText = fmt(grand.act);
+            document.getElementById('kpi-total-bud').innerText = fmt(grand.bud);
+            let perf = grand.bud > 0 ? (grand.act/grand.bud*100)-100 : 0;
+            let perfEl = document.getElementById('kpi-total-perf');
+            perfEl.innerText = (perf>=0?'+':'') + perf.toFixed(1) + '%';
+            perfEl.className = `text-xs font-bold px-1.5 py-0.5 rounded ${perf>=0?'bg-green-500/10 text-green-400':'bg-red-500/10 text-red-400'}`;
+
+            document.getElementById('kpi-occ').innerText = (sold/total*100).toFixed(1) + '%';
+            document.getElementById('kpi-sold').innerText = sold;
+            document.getElementById('kpi-adr').innerText = fmt(sold > 0 ? room.act/sold : 0);
+            document.getElementById('kpi-adr-ytd').innerText = adrYtd ? fmt(adrYtd) : '--';
+            document.getElementById('kpi-revpar').innerText = fmt(room.act/total);
+            document.getElementById('kpi-revpar-ytd').innerText = revparYtd ? fmt(revparYtd) : '--';
+        }
+
+        // === Deep Dive Logic ===
+        function openDeepDive() {
+            document.getElementById('deep-dive-modal').classList.remove('hidden');
+            switchTab('room');
+        }
+
+        function switchTab(tab) {
+            document.querySelectorAll('.tab-btn').forEach(b => {
+                b.classList.remove('text-white', 'bg-white/10', 'active');
+                b.classList.add('text-gray-400');
+            });
+            const btn = document.getElementById(`tab-btn-${tab}`);
+            btn.classList.add('text-white', 'bg-white/10', 'active');
+            btn.classList.remove('text-gray-400');
+
+            let filterType = tab === 'room' ? 'Room' : (tab === 'fb' ? ['F&B', 'Banquet'] : 'Other');
+            let rows = currentData.rows.filter(r => Array.isArray(filterType) ? filterType.includes(r.type) : r.type === filterType);
+            
+            // SORT BY ACTUAL REVENUE DESC
+            rows.sort((a, b) => b.actual - a.actual);
+
+            const thead = document.getElementById('deep-table-head');
+            let headerHTML = '<tr><th>项目名称</th>';
+            if (tab === 'room') headerHTML += '<th>间夜量</th>';
+            headerHTML += '<th>实际营收</th><th>预算营收</th><th>差异</th><th>完成率</th></tr>';
+            thead.innerHTML = headerHTML;
+
+            const tbody = document.getElementById('deep-table-body');
+            tbody.innerHTML = '';
+            rows.forEach(r => {
+                let v = r.actual - r.budget;
+                let comp = r.budget > 0 ? (r.actual / r.budget * 100) : (r.actual > 0 ? 100 : 0);
+                let compColor = comp >= 100 ? 'text-green-400' : (comp < 80 ? 'text-red-400' : 'text-yellow-400');
+                
+                let rowHTML = `<tr class="hover:bg-white/5 border-b border-white/5 transition-colors">
+                    <td class="font-medium text-gray-300">${r.name}</td>`;
+                if (tab === 'room') rowHTML += `<td class="text-gray-400 font-mono">${r.rooms || '-'}</td>`;
+                rowHTML += `
+                    <td class="text-white font-mono font-bold">¥${Math.floor(r.actual).toLocaleString()}</td>
+                    <td class="text-gray-500 font-mono">¥${Math.floor(r.budget).toLocaleString()}</td>
+                    <td class="${v>=0?'text-green-400':'text-red-400'} font-mono font-bold">${v>=0?'+':''}${Math.floor(v).toLocaleString()}</td>
+                    <td class="${compColor} font-bold text-right">${comp.toFixed(1)}%</td>
+                </tr>`;
+                tbody.innerHTML += rowHTML;
+            });
+
+            renderDeepChart(rows);
+        }
+
+        function renderDeepChart(rows) {
+            const el = document.getElementById('deepDiveChart');
+            if (chartInstances['deep']) chartInstances['deep'].dispose();
+            const chart = echarts.init(el, 'dark', { renderer: 'canvas', backgroundColor: 'transparent' });
+            
+            const topRows = rows.slice(0, 10);
+            
+            chart.setOption({
+                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                grid: { top: 30, bottom: 60, left: 20, right: 20, containLabel: true },
+                xAxis: { 
+                    type: 'category', 
+                    data: topRows.map(r => r.name.split('(')[0]),
+                    axisLabel: { interval: 0, rotate: 25, fontSize: 11, color: '#94a3b8', width: 100, overflow: 'break' }
+                },
+                yAxis: { type: 'value', splitLine: { show: false } },
+                series: [
+                    {
+                        name: '实际营收', type: 'bar', data: topRows.map(r => r.actual),
+                        itemStyle: { color: '#3b82f6', borderRadius: [4,4,0,0] },
+                        label: { show: true, position: 'top', color: '#fff', formatter: p => '¥'+Math.floor(p.value/1000)+'k' }
+                    },
+                    {
+                        name: '预算营收', type: 'bar', data: topRows.map(r => r.budget),
+                        itemStyle: { color: '#374151', borderRadius: [4,4,0,0] },
+                        barGap: '-100%', z: -1
+                    }
+                ]
+            });
+            chartInstances['deep'] = chart;
+        }
+
+        // ... [AI Text Generation (No Table) & Other Charts] ...
+        function generateOwnerAnalysis(dateStr, grand, room, fb, other, totalRooms, soldRooms, problemOutlets, ytdGapOutlets) {
+            const fmt = n => '¥' + Math.floor(n/10000).toLocaleString() + '万';
+            const pct = (a, b) => b > 0 ? ((a/b)*100).toFixed(0) + '%' : '-';
+            
+            let isBeat = grand.act >= grand.bud;
+            let reason = isBeat 
+                ? (room.act > room.bud ? "客房超预期" : "餐饮宴会拉动") 
+                : (room.act < room.bud ? "客房入住率不足" : "常规餐饮疲软");
+
+            // Removed the Summary Table Block as requested
+            let html = `
+                <div class="analysis-h"><i class="fa-solid fa-bullseye"></i> 今日一句话</div>
+                <div class="analysis-text">
+                    今日总收入 <span class="text-white font-bold">${fmt(grand.act)}</span>，
+                    <span class="${isBeat?'tag-green':'tag-red'}">${isBeat?'超':'低于'}预算 ${(Math.abs(grand.act/grand.bud-1)*100).toFixed(1)}%</span>。
+                    核心原因：${reason}。
+                </div>
+
+                <div class="analysis-h"><i class="fa-solid fa-chart-pie"></i> 数据分析 (Data Analysis)</div>
+                <div class="analysis-text space-y-2">
+                    <p><strong>客房板块：</strong>达成率 ${pct(room.act, room.bud)}。${room.act < room.bud ? '入住率未达标是主要原因。' : 'ADR表现稳健。'}</p>
+                    <p><strong>餐饮板块：</strong>达成率 ${pct(fb.act, fb.bud)}。${fb.act > fb.bud ? '宴会收入贡献显著。' : '散客餐饮需求疲软。'}</p>
+                </div>
+
+                <div class="analysis-h"><i class="fa-solid fa-triangle-exclamation"></i> 风险预警</div>
+                <div class="analysis-text space-y-2">
+                    ${problemOutlets.length > 0 ? `<p>• <span class="text-red-400 font-bold">今日未达标餐厅：</span>${problemOutlets.map(o=>o.name.split('(')[0]).join('、')}</p>` : ''}
+                    ${ytdGapOutlets.length > 0 ? `<p>• <span class="text-yellow-400 font-bold">年累计缺口关注：</span>${ytdGapOutlets.map(o=>`${o.name.split('(')[0]}(缺口${fmt(Math.abs(o.gap))})`).join('、')}</p>` : ''}
+                </div>
+            `;
+            document.getElementById('ai-analysis-content').innerHTML = html;
+        }
+
+        function renderMainChart(id, r, f, o) {
+            const el = document.getElementById(id);
+            if (chartInstances['main']) chartInstances['main'].dispose();
+            const chart = echarts.init(el, 'dark', { renderer: 'canvas', backgroundColor: 'transparent' });
+            chart.setOption({
+                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                legend: { bottom: 0, textStyle: { color: '#94a3b8' } },
+                grid: { left: '3%', right: '4%', bottom: '15%', top: '15%', containLabel: true },
+                xAxis: { type: 'category', data: ['客房', '餐饮', '其他'], axisLine: { show: false } },
+                yAxis: { type: 'value', splitLine: { lineStyle: { color: '#333', type: 'dashed' } } },
+                series: [
+                    { name: '实际', type: 'bar', data: [r.act, f.act, o.act], itemStyle: { color: '#3b82f6', borderRadius: [4,4,0,0] }, label: { show: true, position: 'top', color: '#fff', formatter: p=>'¥'+Math.floor(p.value/1000)+'k' } },
+                    { name: '预算', type: 'bar', data: [r.bud, f.bud, o.bud], itemStyle: { color: '#374151', borderRadius: [4,4,0,0] } }
+                ]
+            });
+            chartInstances['main'] = chart;
+        }
+
+        function showTrendModal(metric) {
+            document.getElementById('trend-modal').classList.remove('hidden');
+            document.getElementById('trend-title').innerText = `${metric} - 7天趋势`;
+            const generateTrend = (base) => Array.from({length: 7}, () => base * (0.8 + Math.random() * 0.4));
+            let data = generateTrend(metric === 'Revenue' ? 1000000 : metric === 'OCC' ? 70 : 2100);
+            initChart('trendChart', {
+                tooltip: { trigger: 'axis' },
+                xAxis: { type: 'category', data: ['D-6','D-5','D-4','D-3','D-2','Yest','Today'] },
+                yAxis: { type: 'value' },
+                series: [{ type: 'line', data: data, smooth: true, lineStyle: { color: '#3b82f6' } }]
+            });
+        }
+
+        function fetchFromN8N() { /* ... */ }
+        function recalculateMetrics() { processAndRender(currentData); }
+        window.addEventListener('resize', () => Object.values(chartInstances).forEach(c => c.resize()));
+    </script>
+</body>
+</html>
